@@ -13,6 +13,7 @@ const ProcessLoadingEventID = 0x0A
 const InferencePausedEventID = 0x0B
 const UpstreamDetectedEventID = 0x0C
 const PeerCatalogChangedEventID = 0x0D
+const ModelPinStateEventID = 0x0E
 
 // ProcessStateChangeEvent is emitted whenever a process transitions between
 // lifecycle states. States are carried as strings so this package stays a leaf
@@ -132,4 +133,14 @@ type PeerCatalogChangedEvent struct {
 
 func (e PeerCatalogChangedEvent) Type() uint32 {
 	return PeerCatalogChangedEventID
+}
+
+// ModelPinStateEvent is emitted when a model's pin or maintenance state changes,
+// so the UI can re-read modelStatus.
+type ModelPinStateEvent struct {
+	ModelID string
+}
+
+func (e ModelPinStateEvent) Type() uint32 {
+	return ModelPinStateEventID
 }
