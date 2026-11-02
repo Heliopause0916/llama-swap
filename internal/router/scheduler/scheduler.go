@@ -71,6 +71,10 @@ type Scheduler interface {
 	// is read-only: it never queues, starts or stops anything. Unknown targets
 	// are omitted from the result.
 	Evictions(targets []string) map[string]Eviction
+	// QueueSnapshot returns the current queue in effective service order, with
+	// each entry's inflight ID and 1-indexed position. Runs on the run-loop
+	// goroutine. nil when the queue is empty.
+	QueueSnapshot() []QueueEntry
 }
 
 // Eviction describes what serving a target would cost at the moment it was
@@ -151,6 +155,14 @@ type HandlerReq struct {
 type HandlerResp struct {
 	HandleFunc http.HandlerFunc
 	Err        error
+}
+
+// QueueEntry describes one queued request's position. InflightID ties it to
+// the server's inflight entry; Position is 1-indexed in effective service
+// order (after any aging re-rank).
+type QueueEntry struct {
+	InflightID string
+	Position   int
 }
 
 // SwapDone is reported by a swap goroutine when its target is ready (or failed).

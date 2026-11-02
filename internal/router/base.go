@@ -28,6 +28,10 @@ type unloadReq struct {
 	respond chan struct{}
 }
 
+type queueSnapReq struct {
+	respond chan []scheduler.QueueEntry
+}
+
 // baseRouter owns the channels, run-loop, and process machinery shared by every
 // concrete router. Concrete routers embed *baseRouter and supply a
 // scheduler.Swapper describing how eviction sets are decided. baseRouter
@@ -61,6 +65,7 @@ type baseRouter struct {
 	evictionsCh chan evictionsReq
 	swapDoneCh  chan scheduler.SwapDone
 	serveDoneCh chan scheduler.ServeDoneEvent
+	queueSnapCh chan queueSnapReq
 
 	runDone chan struct{}
 
@@ -102,6 +107,7 @@ func newBaseRouter(
 		evictionsCh: make(chan evictionsReq),
 		swapDoneCh:  make(chan scheduler.SwapDone),
 		serveDoneCh: make(chan scheduler.ServeDoneEvent),
+		queueSnapCh: make(chan queueSnapReq),
 		runDone:     make(chan struct{}),
 	}
 	sched, err := scheduler.New(conf, name, logger, planner, b)
@@ -149,6 +155,9 @@ func (b *baseRouter) run() {
 
 		case ev := <-b.serveDoneCh:
 			b.schedule.OnServeDone(ev)
+
+		case req := <-b.queueSnapCh:
+			req.respond <- b.schedule.QueueSnapshot()
 		}
 	}
 }
@@ -535,6 +544,24 @@ func (b *baseRouter) Evictions(ctx context.Context, targets ...string) (map[stri
 		return evictions, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// QueueSnapshot funnels one snapshot request through the run loop and blocks
+// until the scheduler returns the current queue. Returns nil when the router
+// has shut down.
+func (b *baseRouter) QueueSnapshot() []scheduler.QueueEntry {
+	req := queueSnapReq{respond: make(chan []scheduler.QueueEntry, 1)}
+	select {
+	case b.queueSnapCh <- req:
+	case <-b.runDone:
+		return nil
+	}
+	select {
+	case out := <-req.respond:
+		return out
+	case <-b.runDone:
+		return nil
 	}
 }
 
