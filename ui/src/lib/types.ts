@@ -52,6 +52,10 @@ export interface Model {
   targets?: string[];
   spillover?: number;
   noEvict?: boolean;
+  // true while the model is pinned (never TTL-unloaded or evicted)
+  pinned?: boolean;
+  // true while the model is under maintenance (never started)
+  maintenance?: boolean;
 }
 
 export interface Profile {
