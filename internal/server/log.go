@@ -187,10 +187,17 @@ func (sr *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return nil, nil, fmt.Errorf("underlying ResponseWriter does not support hijacking")
 }
 
-// forwardedIP reads the client address from the X-Forwarded-For or
-// X-Real-IP headers, preferring X-Forwarded-For's first (left-most) entry.
-// ok is false when neither header is set.
-func forwardedIP(r *http.Request) (ip string, ok bool) {
+// forwardedIP reads the client address from the configured client IP header
+// when one is set, then from the X-Forwarded-For or X-Real-IP headers,
+// preferring X-Forwarded-For's first (left-most) entry. A configured header
+// that is missing or empty falls through to the built-in headers. ok is false
+// when no header yields an address.
+func forwardedIP(r *http.Request, ipHeader string) (ip string, ok bool) {
+	if ipHeader != "" {
+		if value := strings.TrimSpace(r.Header.Get(ipHeader)); value != "" {
+			return value, true
+		}
+	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		first, _, _ := strings.Cut(xff, ",")
 		if trimmed := strings.TrimSpace(first); trimmed != "" {
@@ -207,8 +214,8 @@ func forwardedIP(r *http.Request) (ip string, ok bool) {
 
 // clientIP resolves the originating client address, preferring proxy headers
 // over the raw connection address.
-func clientIP(r *http.Request) string {
-	if ip, ok := forwardedIP(r); ok {
+func clientIP(r *http.Request, ipHeader string) string {
+	if ip, ok := forwardedIP(r, ipHeader); ok {
 		return ip
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -224,7 +231,9 @@ func clientIP(r *http.Request) string {
 //
 // Frequently-polled health/metrics paths are skipped. The path is captured
 // before next runs because /upstream rewrites the request URL in place.
-func CreateRequestLogMiddleware(httplog *logmon.Monitor) chain.Middleware {
+// cfg.Network.ClientIPHeader selects an optional header whose value overrides
+// the built-in X-Forwarded-For/X-Real-IP client address.
+func CreateRequestLogMiddleware(httplog *logmon.Monitor, cfg config.Config) chain.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			for _, prefix := range requestLogPathSkips {
@@ -235,7 +244,7 @@ func CreateRequestLogMiddleware(httplog *logmon.Monitor) chain.Middleware {
 			}
 
 			start := time.Now()
-			ip, method, path, proto, ua := clientIP(r), r.Method, r.URL.Path, r.Proto, r.UserAgent()
+			ip, method, path, proto, ua := clientIP(r, cfg.Network.ClientIPHeader), r.Method, r.URL.Path, r.Proto, r.UserAgent()
 
 			// This is the outermost middleware, so the context here is still
 			// the connection's own. Remember it before anything downstream

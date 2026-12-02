@@ -52,6 +52,9 @@ type metricsMonitor struct {
 	logger          *logmon.Monitor
 	enableCaptures  bool
 	maxCaptureBytes int64
+	// ipHeader is the optional request header whose value overrides the
+	// built-in X-Forwarded-For/X-Real-IP client address in activity rows.
+	ipHeader string
 
 	// pruneCh wakes the prune goroutine. It holds one pending request, so
 	// many captures written while a prune runs cause one more prune, not
@@ -67,7 +70,7 @@ type metricsMonitor struct {
 // by the next capture.
 const capturePruneTimeout = 5 * time.Minute
 
-func newMetricsMonitor(logger *logmon.Monitor, maxMetrics int, captureBufferMB int, st store.Store) *metricsMonitor {
+func newMetricsMonitor(logger *logmon.Monitor, maxMetrics int, captureBufferMB int, st store.Store, ipHeader string) *metricsMonitor {
 	if maxMetrics <= 0 {
 		maxMetrics = 1000
 	}
@@ -76,6 +79,7 @@ func newMetricsMonitor(logger *logmon.Monitor, maxMetrics int, captureBufferMB i
 		store:          st,
 		maxMetrics:     maxMetrics,
 		enableCaptures: captureBufferMB > 0,
+		ipHeader:       ipHeader,
 	}
 	if captureBufferMB > 0 {
 		mm.maxCaptureBytes = int64(captureBufferMB) * 1024 * 1024
@@ -214,15 +218,15 @@ func (mp *metricsMonitor) Close() error {
 }
 
 // activitySource returns connection metadata for activity records. It
-// prefers Tailcat's authenticated source, then falls back to the
-// X-Forwarded-For/X-Real-IP headers (prefixed with "xff:" since a proxy
-// header is client-supplied and can be spoofed), and finally the raw
-// connection address.
-func activitySource(r *http.Request) string {
+// prefers Tailcat's authenticated source, then falls back to the configured
+// client IP header or the X-Forwarded-For/X-Real-IP headers (prefixed with
+// "xff:" since a proxy header is client-supplied and can be spoofed), and
+// finally the raw connection address.
+func activitySource(r *http.Request, ipHeader string) string {
 	if source, ok := tailcat.SourceFromContext(r.Context()); ok {
 		return source
 	}
-	if ip, ok := forwardedIP(r); ok {
+	if ip, ok := forwardedIP(r, ipHeader); ok {
 		return "xff:" + ip
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -253,7 +257,7 @@ func (mp *metricsMonitor) newEntry(modelID string, task hint.Task, r *http.Reque
 		DurationMs:      int(time.Since(recorder.StartTime()).Milliseconds()),
 		Tokens:          TokenMetrics{ReasoningTokens: -1},
 	}
-	tm.Src = activitySource(r)
+	tm.Src = activitySource(r, mp.ipHeader)
 
 	// The router or peer proxy fills the hint while dispatching; it says
 	// where the request went and which extractor understands the response.

@@ -35,7 +35,7 @@ func TestServer_ActivitySourceStripsClientPort(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = test.remoteAddr
-			if got := activitySource(r); got != test.want {
+			if got := activitySource(r, ""); got != test.want {
 				t.Fatalf("activitySource() = %q, want %q", got, test.want)
 			}
 		})
@@ -65,13 +65,20 @@ func TestServer_ActivitySourceForwardedHeaders(t *testing.T) {
 		{"x-forwarded-for empty first entry falls back to remote addr", func(r *http.Request) {
 			r.Header.Set("X-Forwarded-For", ",10.0.0.1")
 		}, "ip:192.168.1.10"},
+		{"custom header takes priority over x-forwarded-for", func(r *http.Request) {
+			r.Header.Set("X-Client-IP", "198.51.100.7")
+			r.Header.Set("X-Forwarded-For", "203.0.113.10")
+		}, "xff:198.51.100.7"},
+		{"custom header missing falls back to x-forwarded-for", func(r *http.Request) {
+			r.Header.Set("X-Forwarded-For", "203.0.113.10")
+		}, "xff:203.0.113.10"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = "192.168.1.10:54321"
 			test.setup(r)
-			if got := activitySource(r); got != test.want {
+			if got := activitySource(r, "X-Client-IP"); got != test.want {
 				t.Fatalf("activitySource() = %q, want %q", got, test.want)
 			}
 		})
@@ -234,7 +241,7 @@ func TestServer_MetricsMiddleware_ClientClosed(t *testing.T) {
 
 	proxylog := logmon.NewWriter(io.Discard)
 	handler := chain.New(
-		CreateRequestLogMiddleware(proxylog),
+		CreateRequestLogMiddleware(proxylog, cfg),
 		CreateMetricsMiddleware(mm, cfg),
 	).ThenFunc(func(w http.ResponseWriter, r *http.Request) {})
 
@@ -272,7 +279,7 @@ func TestServer_MetricsMiddleware_ServerSideCancelIsNotClientClosed(t *testing.T
 	// The handler stands in for a dispatch that is cancelled mid-flight and
 	// answers the still-connected client, as the proxy ErrorHandler does.
 	handler := chain.New(
-		CreateRequestLogMiddleware(proxylog),
+		CreateRequestLogMiddleware(proxylog, cfg),
 		CreateMetricsMiddleware(mm, cfg),
 	).ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		derived, cancel := context.WithCancel(r.Context())

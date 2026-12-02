@@ -126,30 +126,42 @@ func TestServer_HandleLogs_HTMLRedirect(t *testing.T) {
 
 func TestServer_ClientIP(t *testing.T) {
 	cases := []struct {
-		name  string
-		setup func(*http.Request)
-		want  string
+		name     string
+		ipHeader string
+		setup    func(*http.Request)
+		want     string
 	}{
-		{"remote addr", func(r *http.Request) { r.RemoteAddr = "10.0.0.5:1234" }, "10.0.0.5"},
-		{"x-forwarded-for", func(r *http.Request) {
+		{"remote addr", "", func(r *http.Request) { r.RemoteAddr = "10.0.0.5:1234" }, "10.0.0.5"},
+		{"x-forwarded-for", "", func(r *http.Request) {
 			r.Header.Set("X-Forwarded-For", "1.2.3.4, 5.6.7.8")
 		}, "1.2.3.4"},
-		{"x-real-ip", func(r *http.Request) { r.Header.Set("X-Real-IP", "9.9.9.9") }, "9.9.9.9"},
-		{"x-forwarded-for whitespace-only first entry falls back to x-real-ip", func(r *http.Request) {
+		{"x-real-ip", "", func(r *http.Request) { r.Header.Set("X-Real-IP", "9.9.9.9") }, "9.9.9.9"},
+		{"x-forwarded-for whitespace-only first entry falls back to x-real-ip", "", func(r *http.Request) {
 			r.Header.Set("X-Forwarded-For", "   , 5.6.7.8")
 			r.Header.Set("X-Real-IP", "9.9.9.9")
 		}, "9.9.9.9"},
-		{"x-forwarded-for empty first entry falls back to remote addr", func(r *http.Request) {
+		{"x-forwarded-for empty first entry falls back to remote addr", "", func(r *http.Request) {
 			r.Header.Set("X-Forwarded-For", ",5.6.7.8")
 			r.RemoteAddr = "10.0.0.9:1234"
 		}, "10.0.0.9"},
+		{"custom header takes priority over x-forwarded-for", "X-Client-IP", func(r *http.Request) {
+			r.Header.Set("X-Client-IP", "8.8.8.8")
+			r.Header.Set("X-Forwarded-For", "1.2.3.4")
+		}, "8.8.8.8"},
+		{"custom header missing falls back to x-forwarded-for", "X-Client-IP", func(r *http.Request) {
+			r.Header.Set("X-Forwarded-For", "1.2.3.4")
+		}, "1.2.3.4"},
+		{"custom header empty falls back to x-real-ip", "X-Client-IP", func(r *http.Request) {
+			r.Header.Set("X-Client-IP", "   ")
+			r.Header.Set("X-Real-IP", "9.9.9.9")
+		}, "9.9.9.9"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			r.RemoteAddr = ""
 			c.setup(r)
-			if got := clientIP(r); got != c.want {
+			if got := clientIP(r, c.ipHeader); got != c.want {
 				t.Errorf("clientIP() = %q, want %q", got, c.want)
 			}
 		})
@@ -162,7 +174,7 @@ func TestServer_RequestLogMiddleware(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 		w.Write([]byte("hello"))
 	})
-	mw := CreateRequestLogMiddleware(proxylog)
+	mw := CreateRequestLogMiddleware(proxylog, config.Config{})
 
 	t.Run("logs request", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
@@ -180,7 +192,7 @@ func TestServer_RequestLogMiddleware(t *testing.T) {
 	for _, path := range []string{"/wol-health", "/api/performance", "/metrics"} {
 		t.Run("skips "+path, func(t *testing.T) {
 			skipLog := logmon.NewWriter(io.Discard)
-			skipMW := CreateRequestLogMiddleware(skipLog)
+			skipMW := CreateRequestLogMiddleware(skipLog, config.Config{})
 			skipMW(final).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 			if len(skipLog.GetHistory()) != 0 {
 				t.Errorf("%s should not be logged; got %q", path, skipLog.GetHistory())
@@ -240,7 +252,7 @@ func TestServer_RequestLogMiddleware_ClientClosed(t *testing.T) {
 			// The client goes away while the handler is still waiting.
 			cancel()
 
-			CreateRequestLogMiddleware(proxylog)(c.handler).ServeHTTP(httptest.NewRecorder(), r)
+			CreateRequestLogMiddleware(proxylog, config.Config{})(c.handler).ServeHTTP(httptest.NewRecorder(), r)
 
 			line := string(proxylog.GetHistory())
 			if !strings.Contains(line, c.want) {
@@ -266,7 +278,7 @@ func TestServer_RequestLogMiddleware_ClientClosed(t *testing.T) {
 			w.(http.Flusher).Flush()
 			cancel()
 		})
-		CreateRequestLogMiddleware(proxylog)(handler).ServeHTTP(httptest.NewRecorder(), r)
+		CreateRequestLogMiddleware(proxylog, config.Config{})(handler).ServeHTTP(httptest.NewRecorder(), r)
 
 		line := string(proxylog.GetHistory())
 		if !strings.Contains(line, "200 0") {
@@ -293,7 +305,7 @@ func TestServer_RequestLogMiddleware_ClientClosed(t *testing.T) {
 		})
 
 		rec := httptest.NewRecorder()
-		CreateRequestLogMiddleware(proxylog)(handler).ServeHTTP(rec, r)
+		CreateRequestLogMiddleware(proxylog, config.Config{})(handler).ServeHTTP(rec, r)
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("client received %d, want %d", rec.Code, http.StatusOK)
@@ -309,7 +321,7 @@ func TestServer_RequestLogMiddleware_ClientClosed(t *testing.T) {
 		r.RemoteAddr = "192.168.1.1:5000"
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
-		CreateRequestLogMiddleware(proxylog)(handler).ServeHTTP(httptest.NewRecorder(), r)
+		CreateRequestLogMiddleware(proxylog, config.Config{})(handler).ServeHTTP(httptest.NewRecorder(), r)
 
 		if line := string(proxylog.GetHistory()); !strings.Contains(line, "200 0") {
 			t.Errorf("log line %q should report 200 for a connected client", line)
@@ -359,7 +371,7 @@ func TestServer_RequestLogMiddleware_WebSocketUpgrade(t *testing.T) {
 	// Front server: ReverseProxy wrapped in the access-log middleware, which is
 	// the production statusRecorder-wrapped path.
 	proxy := httputil.NewSingleHostReverseProxy(upstreamURL)
-	mw := CreateRequestLogMiddleware(logmon.NewWriter(io.Discard))
+	mw := CreateRequestLogMiddleware(logmon.NewWriter(io.Discard), config.Config{})
 	front := httptest.NewServer(mw(proxy))
 	defer front.Close()
 

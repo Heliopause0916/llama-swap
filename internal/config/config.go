@@ -229,11 +229,23 @@ func (c *ProfileConfig) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+// NetworkConfig controls how the client address is derived from the incoming
+// request.
+type NetworkConfig struct {
+	// ClientIPHeader names a request header whose value is used as the client
+	// IP, taking precedence over X-Forwarded-For and X-Real-IP. Empty (the
+	// default) disables the override and keeps the built-in header fallback.
+	// Because the header is client-supplied and can be spoofed, set it only
+	// when llama-swap sits behind a trusted proxy or upstream that sets it.
+	ClientIPHeader string `yaml:"clientIpHeader" json:"clientIpHeader"`
+}
+
 type Config struct {
 	Tailcat            *TailcatConfig    `yaml:"tailcat"`
 	HealthCheckTimeout int               `yaml:"healthCheckTimeout"`
 	LogRequests        bool              `yaml:"logRequests"`
 	Audit              AuditConfig       `yaml:"audit"`
+	Network            NetworkConfig     `yaml:"network"`
 	LogLevel           string            `yaml:"logLevel"`
 	LogTimeFormat      string            `yaml:"logTimeFormat"`
 	LogToStdout        string            `yaml:"logToStdout"`

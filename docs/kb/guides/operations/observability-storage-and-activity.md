@@ -3,7 +3,7 @@ title: Observability, storage and Activity
 summary: Use logs, metrics, captures and the Activity view to diagnose requests and retain useful history.
 category: guides
 tags: [operations, logs, metrics, activity, captures, stdout, http, realtime, websocket]
-config_keys: [logLevel, logToStdout, metricsMaxInMemory, captureBuffer, store.path, store.persistCaptures, audit.requestHeaders]
+config_keys: [logLevel, logToStdout, metricsMaxInMemory, captureBuffer, store.path, store.persistCaptures, audit.requestHeaders, network.clientIpHeader]
 updated: 2026-11-03
 ---
 
@@ -144,3 +144,34 @@ What goes wrong:
   not a trusted client identity.
 - The snapshot runs only when `audit.requestHeaders` is `true`; with the
   default (`false`) no ingress header keys are written.
+
+## Client IP resolution
+
+The access log, the Activity `Src` column and the in-flight `RemoteIP` column
+each derive the client address the same way: a configured header wins, then
+`X-Forwarded-For`'s first (left-most) entry, then `X-Real-IP`, then the raw
+connection address.
+
+`network.clientIpHeader` names a request header whose value overrides that
+built-in fallback. Use it when a trusted proxy or upstream stamps the real
+client IP into a header you control:
+
+```yaml
+network:
+  clientIpHeader: "X-Client-IP"
+```
+
+A request carrying that header is logged with its value as the client IP,
+taking precedence over `X-Forwarded-For` and `X-Real-IP`. A missing or empty
+header falls back to the built-in logic.
+
+What goes wrong:
+
+- The header is client-supplied and can be spoofed. Set `clientIpHeader` only
+  behind a trusted proxy or upstream that overwrites it; otherwise a client
+  can present any IP it likes.
+- With the default (`""`) the override is off and the built-in
+  `X-Forwarded-For`/`X-Real-IP`/`RemoteAddr` behavior is unchanged.
+- The Activity `Src` column prefixes a header-derived address with `xff:`,
+  including one read from `clientIpHeader`, since it is also a forgeable
+  forwarded value.

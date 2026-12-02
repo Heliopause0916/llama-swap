@@ -199,6 +199,34 @@ audit:
 	})
 }
 
+func TestConfig_NetworkClientIPHeader(t *testing.T) {
+	t.Run("default empty when key absent", func(t *testing.T) {
+		cfg, err := LoadConfigFromReader(strings.NewReader(`
+healthCheckTimeout: 15
+`))
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Network.ClientIPHeader)
+	})
+
+	t.Run("parses network.clientIpHeader", func(t *testing.T) {
+		cfg, err := LoadConfigFromReader(strings.NewReader(`
+network:
+  clientIpHeader: "X-Client-IP"
+`))
+		require.NoError(t, err)
+		assert.Equal(t, "X-Client-IP", cfg.Network.ClientIPHeader)
+	})
+
+	t.Run("explicit empty stays empty", func(t *testing.T) {
+		cfg, err := LoadConfigFromReader(strings.NewReader(`
+network:
+  clientIpHeader: ""
+`))
+		require.NoError(t, err)
+		assert.Empty(t, cfg.Network.ClientIPHeader)
+	})
+}
+
 func TestConfig_StoreCapturesPath(t *testing.T) {
 	for _, tc := range []struct {
 		path string

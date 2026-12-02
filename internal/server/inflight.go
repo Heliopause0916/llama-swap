@@ -49,6 +49,10 @@ func inflightStart(r *http.Request) time.Time {
 type inflightTracker struct {
 	nextID atomic.Uint64
 
+	// clientIPHeader is the optional request header whose value overrides the
+	// built-in X-Forwarded-For/X-Real-IP client address in the RemoteIP column.
+	clientIPHeader string
+
 	// mu serializes state mutations and their corresponding outbox writes so
 	// request updates keep the same order in which they were applied.
 	mu       sync.RWMutex
@@ -94,7 +98,7 @@ func (t *inflightTracker) Add(r *http.Request, cancel context.CancelFunc) string
 		ReqPath:     r.URL.Path,
 		Method:      r.Method,
 		ReqHeaders:  headerMap(r.Header),
-		RemoteIP:    clientIP(r),
+		RemoteIP:    clientIP(r, t.clientIPHeader),
 		RespHeaders: map[string]string{},
 	}
 	redactHeaders(entry.ReqHeaders)
@@ -408,6 +412,7 @@ func (w *inflightResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // CreateInflightMiddleware returns middleware that tracks model-dispatched
 // requests until downstream handling completes.
 func CreateInflightMiddleware(t *inflightTracker, cfg config.Config) chain.Middleware {
+	t.clientIPHeader = cfg.Network.ClientIPHeader
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if swaputil.ShouldIgnoreWebsocket(r, cfg) {
