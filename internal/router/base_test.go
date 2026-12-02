@@ -991,6 +991,9 @@ func (s *captureScheduler) OnShutdown(error)                     {}
 func (s *captureScheduler) QueueSnapshot() []scheduler.QueueEntry {
 	return nil
 }
+func (s *captureScheduler) Evictions([]string) map[string]scheduler.Eviction {
+	return nil
+}
 
 // forwardingCapture wraps a fakeProcess and records the request it was asked to
 // serve: the raw body, the model the process would validate, and the context.
